@@ -47,6 +47,28 @@ provenance in the gitignored `sdk/.source`. Then:
 Needs `~/Android/Sdk` (build-tools, platform android-36, NDK 29), JDK 17, `zip`.
 On NixOS the NDK clang is run through `steam-run` automatically.
 
+### CI build
+
+`.github/workflows/build.yml` runs on manual dispatch and monthly on the 12th
+at 00:05 Asia/Shanghai. It downloads the official PgyVisitor APK from the
+distributor linked by Oray (or from `PGY_APK_URL` if that secret is set),
+extracts the SDK with `./fetch-sdk.sh --strict`, builds the module, and uploads
+an **encrypted** zip as an artifact. `--strict` makes the build fail if Oray
+ships a different SDK than the 1.1.1.6 the wrappers target.
+
+The workflow refuses to upload if the repository secret `ARTIFACT_PASSPHRASE`
+is missing; the artifact is encrypted so the public repository never exposes
+the Oray library in clear text. Decrypt it with the same secret:
+
+```bash
+openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 \
+  -in pgyvpn-0.2.0.zip.enc -out pgyvpn-0.2.0.zip \
+  -pass env:ARTIFACT_PASSPHRASE
+```
+
+CI is a convenience build; it does not change the rule that the module zip
+contains Oray binaries and must stay private.
+
 ## Install
 
 1. Device is arm64, rooted (APatch, Magisk or KernelSU).

@@ -1,0 +1,89 @@
+name: build
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 00:05 on the 12th in Asia/Shanghai (UTC+8) = 16:05 UTC on the 11th.
+    - cron: "5 16 11 * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager --install \
+            "platforms;android-36" \
+            "build-tools;36.0.0" \
+            "ndk;29.0.14206865"
+          yes | sdkmanager --licenses >/dev/null
+
+      - name: Fetch the official PgyVisitor APK
+        id: apk
+        env:
+          PGY_APK_URL: ${{ secrets.PGY_APK_URL }}
+        run: |
+          set -euo pipefail
+          url="$PGY_APK_URL"
+          if [ -z "$url" ]; then
+            page=$(curl -fsSL --retry 3 -A 'Mozilla/5.0 (Linux; Android 14)' \
+              'https://a.app.qq.com/o/simple.jsp?pkgname=dandelion.com.oray.dandelion')
+            url=$(printf '%s' "$page" | grep -oE 'https?://[^"<> ]+\.apk\?fsname=dandelion\.com\.oray\.dandelion[^"<> ]*' | head -n 1)
+          fi
+          if [ -z "$url" ]; then
+            echo "::error::Could not find the PgyVisitor APK; set PGY_APK_URL to a private mirror."
+            exit 1
+          fi
+          echo "apk_url=$url" >> "$GITHUB_OUTPUT"
+          ./fetch-sdk.sh --strict "$url"
+
+      - name: Build
+        run: ./build.sh
+
+      - name: Checksums
+        run: |
+          sha256sum out/pgyvpn-0.2.0.zip | tee out/pgyvpn-0.2.0.zip.sha256
+          unzip -l out/pgyvpn-0.2.0.zip | head -30
+
+      - name: Encrypt the module zip
+        env:
+          PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -z "$PASSPHRASE" ]; then
+            echo "::error::ARTIFACT_PASSPHRASE is not set; refusing to upload the SDK in clear text."
+            exit 1
+          fi
+          openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 \
+            -in out/pgyvpn-0.2.0.zip \
+            -out out/pgyvpn-0.2.0.zip.enc \
+            -pass env:PASSPHRASE
+          sha256sum out/pgyvpn-0.2.0.zip.enc | tee out/pgyvpn-0.2.0.zip.enc.sha256
+
+      - name: Upload the encrypted artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pgyvpn-${{ github.run_number }}
+          path: |
+            out/pgyvpn-0.2.0.zip.enc
+            out/pgyvpn-0.2.0.zip.enc.sha256
+            out/pgyvpn-0.2.0.zip.sha256
+          retention-days: 30
+          if-no-files-found: error
