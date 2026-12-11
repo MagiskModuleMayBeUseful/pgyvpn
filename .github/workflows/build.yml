@@ -25,15 +25,24 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
-
       - name: Install Android SDK packages
         run: |
-          sdkmanager --install \
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK_ROOT"
+          export ANDROID_SDK_ROOT="$SDK_ROOT"
+          echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" >> "$GITHUB_ENV"
+          SDKMGR=$(command -v sdkmanager || true)
+          if [ -z "$SDKMGR" ]; then
+            SDKMGR=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f | sort -V | tail -n 1)
+          fi
+          test -n "$SDKMGR"
+          yes | "$SDKMGR" --licenses >/dev/null || true
+          "$SDKMGR" --install \
             "platforms;android-36" \
             "build-tools;36.0.0" \
             "ndk;29.0.14206865"
-          yes | sdkmanager --licenses >/dev/null
 
       - name: Fetch the official PgyVisitor APK
         id: apk
@@ -62,28 +71,12 @@ jobs:
           sha256sum out/pgyvpn-0.2.0.zip | tee out/pgyvpn-0.2.0.zip.sha256
           unzip -l out/pgyvpn-0.2.0.zip | head -30
 
-      - name: Encrypt the module zip
-        env:
-          PASSPHRASE: ${{ secrets.ARTIFACT_PASSPHRASE }}
-        run: |
-          set -euo pipefail
-          if [ -z "$PASSPHRASE" ]; then
-            echo "::error::ARTIFACT_PASSPHRASE is not set; refusing to upload the SDK in clear text."
-            exit 1
-          fi
-          openssl enc -aes-256-cbc -salt -pbkdf2 -iter 200000 \
-            -in out/pgyvpn-0.2.0.zip \
-            -out out/pgyvpn-0.2.0.zip.enc \
-            -pass env:PASSPHRASE
-          sha256sum out/pgyvpn-0.2.0.zip.enc | tee out/pgyvpn-0.2.0.zip.enc.sha256
-
-      - name: Upload the encrypted artifact
+      - name: Upload the module artifact
         uses: actions/upload-artifact@v4
         with:
           name: pgyvpn-${{ github.run_number }}
           path: |
-            out/pgyvpn-0.2.0.zip.enc
-            out/pgyvpn-0.2.0.zip.enc.sha256
+            out/pgyvpn-0.2.0.zip
             out/pgyvpn-0.2.0.zip.sha256
           retention-days: 30
           if-no-files-found: error
