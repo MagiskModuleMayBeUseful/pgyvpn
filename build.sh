@@ -25,7 +25,7 @@ fi
 OUT=$ROOT/out
 STAGE=$OUT/module
 rm -rf "$OUT"
-mkdir -p "$OUT/classes" "$OUT/dex" "$STAGE"
+mkdir -p "$OUT/classes" "$OUT/dex" "$STAGE" "$ROOT/module/host" "$ROOT/module/lib"
 
 echo "==> javac"
 find "$ROOT/host/src" -name '*.java' > "$OUT/sources.txt"
