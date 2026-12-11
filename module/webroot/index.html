@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>蒲公英 SD-WAN</title>
+<style>
+:root {
+  --bg:#101317; --card:#181d24; --line:#2a323d; --text:#e6ebf1; --dim:#8b98a6;
+  --ok:#3fbf7f; --warn:#e0b341; --bad:#e06060; --accent:#4c9aff;
+}
+* { box-sizing: border-box; }
+body {
+  margin:0; background:var(--bg); color:var(--text);
+  font:14px/1.5 -apple-system, "Segoe UI", Roboto, "Noto Sans SC", sans-serif;
+  padding:12px 12px calc(72px + env(safe-area-inset-bottom));
+}
+header { display:flex; align-items:center; gap:10px; margin:2px 0 12px; }
+h1 { font-size:18px; margin:0; font-weight:600; }
+.sub { color:var(--dim); font-size:12px; }
+.badge {
+  margin-left:auto; padding:3px 10px; border-radius:999px; font-size:12px;
+  background:#2a2020; color:var(--bad); border:1px solid #4a2a2a; white-space:nowrap;
+}
+.badge.ok { background:#12281c; color:var(--ok); border-color:#1f4a33; }
+.badge.warn { background:#2a2413; color:var(--warn); border-color:#4a3f1f; }
+.card {
+  background:var(--card); border:1px solid var(--line); border-radius:12px;
+  padding:12px; margin-bottom:12px;
+}
+.grid { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:10px 12px; }
+.item .k { color:var(--dim); font-size:12px; }
+.item .v { font-size:14px; word-break:break-all; }
+.item.wide { grid-column:1 / -1; }
+.v.mono, .log { font-family: ui-monospace, "Cascadia Mono", Menlo, monospace; }
+.row { display:flex; gap:8px; flex-wrap:wrap; }
+button {
+  flex:1 1 auto; min-height:40px; padding:8px 14px; border-radius:10px;
+  border:1px solid var(--line); background:#20262f; color:var(--text);
+  font-size:14px; cursor:pointer;
+}
+button.primary { background:#17324f; border-color:#24507c; color:#cfe4ff; }
+button.danger { background:#3a1c1c; border-color:#5a2a2a; color:#ffc9c9; }
+button:disabled { opacity:.45; }
+.tabs { display:flex; gap:6px; margin:4px 0 10px; }
+.tabs button { flex:1; min-height:36px; }
+.tabs button.active { border-color:var(--accent); color:#cfe4ff; }
+.panel { display:none; }
+.panel.active { display:block; }
+.log {
+  margin:0; height:46vh; overflow:auto; white-space:pre-wrap; word-break:break-all;
+  font-size:12px; background:#0d1117; border:1px solid var(--line); border-radius:10px;
+  padding:10px;
+}
+.msg { min-height:20px; font-size:12px; color:var(--dim); margin:8px 0 0; word-break:break-all; }
+.msg.err { color:var(--bad); }
+.msg.ok { color:var(--ok); }
+.field { margin-bottom:12px; }
+.field label { display:block; font-size:12px; color:var(--dim); margin-bottom:4px; }
+.field input, .field select {
+  width:100%; min-height:38px; padding:8px 10px; border-radius:8px;
+  border:1px solid var(--line); background:#0f141a; color:var(--text); font-size:14px;
+}
+.field .hint { font-size:11px; color:#66727f; margin-top:3px; }
+.group { color:var(--accent); font-size:12px; font-weight:600; margin:16px 0 8px; }
+.group:first-child { margin-top:0; }
+details.adv {
+  margin-top:18px; padding:10px 12px; border:1px solid var(--line);
+  border-radius:10px; background:#11161c;
+}
+details.adv > summary {
+  color:var(--dim); font-size:13px; cursor:pointer; list-style:none;
+}
+details.adv > summary::-webkit-details-marker { display:none; }
+details.adv > summary::before { content:"▸ "; }
+details.adv[open] > summary::before { content:"▾ "; }
+details.adv > .hint { margin:6px 0 0; }
+details.adv .field:last-child { margin-bottom:0; }
+footer { color:#5c6875; font-size:11px; text-align:center; margin-top:18px; }
+.banner {
+  display:none; background:#3a1c1c; border:1px solid #5a2a2a; color:#ffc9c9;
+  border-radius:10px; padding:10px 12px; margin-bottom:12px; font-size:13px;
+}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>蒲公英 SD-WAN</h1>
+    <div class="sub" id="version">SD-WAN 客户端</div>
+  </div>
+  <span class="badge" id="badge">检测中</span>
+</header>
+
+<div class="banner" id="banner">
+  未检测到 WebUI 桥接（ksu.exec）。请从 KernelSU / APatch 管理器的模块页面打开本页。
+</div>
+
+<div class="card" id="statusCard">
+  <div class="grid">
+    <div class="item"><div class="k">状态</div><div class="v" id="st-state">-</div></div>
+    <div class="item"><div class="k">虚拟 IP</div><div class="v mono" id="st-ip">-</div></div>
+    <div class="item"><div class="k">当前网络接口</div><div class="v mono" id="st-live">-</div></div>
+    <div class="item"><div class="k">登录时绑定</div><div class="v mono" id="st-underlay">-</div></div>
+    <div class="item"><div class="k">网络 / 昵称</div><div class="v" id="st-group">-</div></div>
+    <div class="item"><div class="k">运行时长</div><div class="v" id="st-uptime">-</div></div>
+    <div class="item"><div class="k">主机 PID</div><div class="v mono" id="st-pid">-</div></div>
+    <div class="item"><div class="k">Access Token</div><div class="v" id="st-token">-</div></div>
+    <div class="item wide"><div class="k">错误</div><div class="v" id="st-error">-</div></div>
+  </div>
+  <div class="row" style="margin-top:12px">
+    <button class="primary" id="btn-start">启动</button>
+    <button id="btn-restart">重启</button>
+    <button class="danger" id="btn-stop">停止</button>
+  </div>
+  <div class="msg" id="msg"></div>
+</div>
+
+<div class="tabs">
+  <button class="active" data-tab="logs">日志</button>
+  <button data-tab="config">配置</button>
+</div>
+
+<div class="panel active" id="panel-logs">
+  <div class="card">
+    <div class="row" style="margin-bottom:8px">
+      <button id="btn-log-refresh">刷新日志</button>
+    </div>
+    <pre class="log" id="log">-</pre>
+  </div>
+</div>
+
+<div class="panel" id="panel-config">
+  <div class="card">
+    <form id="form" autocomplete="off" onsubmit="return false"></form>
+    <div class="row">
+      <button id="btn-save">保存</button>
+      <button class="primary" id="btn-save-restart">保存并重启</button>
+      <button id="btn-reload">重新读取</button>
+    </div>
+    <div class="msg" id="cfg-msg"></div>
+  </div>
+</div>
+
+<footer>维护：MagiskModuleMayBeUseful · SDK 版权归 Oray，勿分发模块 zip</footer>
+
+<script>
+(function () {
+  "use strict";
+
+  var CTL = "/data/adb/modules/pgyvpn/bin/pgyctl.sh";
+  var bridge = window.ksu || window.kernelsu || window.apatch || null;
+  var banner = document.getElementById("banner");
+  var badge = document.getElementById("badge");
+  var msg = document.getElementById("msg");
+  var cfgMsg = document.getElementById("cfg-msg");
+  var logEl = document.getElementById("log");
+  var form = document.getElementById("form");
+  var status = {};
+  var baseline = {};
+  var busy = false;
+  var tab = "logs";
+  var execSeq = 0;
+
+  function hasBridge() {
+    return !!(bridge && typeof bridge.exec === "function");
+  }
+
+  function normalize(res) {
+    if (Array.isArray(res)) {
+      return { errno: Number(res[0]) || 0, stdout: res[1] || "", stderr: res[2] || "" };
+    }
+    if (typeof res === "string") {
+      try {
+        var o = JSON.parse(res);
+        if (o && typeof o === "object" && "errno" in o) {
+          return { errno: Number(o.errno) || 0, stdout: o.stdout || "", stderr: o.stderr || "" };
+        }
+      } catch (e) { /* plain output */ }
+      return { errno: 0, stdout: res, stderr: "" };
+    }
+    if (res && typeof res === "object") {
+      return { errno: Number(res.errno) || 0, stdout: res.stdout || "", stderr: res.stderr || "" };
+    }
+    return { errno: 0, stdout: "", stderr: "" };
+  }
+
+  function exec(cmd) {
+    return new Promise(function (resolve, reject) {
+      if (!bridge || typeof bridge.exec !== "function") {
+        reject(new Error("no WebUI bridge"));
+        return;
+      }
+      // The synchronous ksu.exec(cmd) on APatch/KernelSU returns only the
+      // last output line (libsu fastCmd). The callback form returns the full
+      // stdout/stderr, which the status/config/log readers need.
+      var name = "__pgyExec" + (++execSeq);
+      var settled = false;
+      function cleanup() {
+        try { delete window[name]; } catch (e) { window[name] = undefined; }
+      }
+      window[name] = function (errno, stdout, stderr) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve({
+          errno: Number(errno) || 0,
+          stdout: stdout == null ? "" : String(stdout),
+          stderr: stderr == null ? "" : String(stderr)
+        });
+      };
+      try {
+        bridge.exec(cmd, null, name);
+        return;
+      } catch (e3) {
+        try {
+          bridge.exec(cmd, name);
+          return;
+        } catch (e2) {
+          settled = true;
+          cleanup();
+        }
+      }
+      try {
+        Promise.resolve(bridge.exec(cmd)).then(normalize).then(resolve, reject);
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
+
+  function ctl(args) {
+    return exec("sh " + CTL + " " + args);
+  }
+
+  function parseKV(text) {
+    var out = {};
+    (text || "").split("\n").forEach(function (line) {
+      if (!line) return;
+      var i = line.indexOf("=");
+      if (i <= 0) return;
+      out[line.slice(0, i)] = line.slice(i + 1);
+    });
+    return out;
+  }
+
+  function b64(s) {
+    var bytes = new TextEncoder().encode(s);
+    var bin = "";
+    for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+
+  function setText(id, value, fallback) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = value && value !== "0" ? value : (fallback || "-");
+  }
+
+  function fmtUptime(sec) {
+    var n = parseInt(sec, 10);
+    if (!n || n < 0) return "-";
+    var d = Math.floor(n / 86400);
+    var h = Math.floor((n % 86400) / 3600);
+    var m = Math.floor((n % 3600) / 60);
+    var s = n % 60;
+    if (d) return d + "天 " + h + "小时";
+    if (h) return h + "小时 " + m + "分";
+    if (m) return m + "分 " + s + "秒";
+    return s + "秒";
+  }
+
+  function fmtToken(exp) {
+    var n = parseInt(exp, 10);
+    if (!n) return "不适用（账号登录或未设置 token）";
+    var t = new Date(n * 1000);
+    var pad = function (x) { return (x < 10 ? "0" : "") + x; };
+    var text = t.getFullYear() + "-" + pad(t.getMonth() + 1) + "-" + pad(t.getDate()) +
+      " " + pad(t.getHours()) + ":" + pad(t.getMinutes());
+    var left = n - Math.floor(Date.now() / 1000);
+    if (left <= 0) return "已过期（" + text + "）";
+    if (left < 86400) return text + "，剩 " + Math.floor(left / 3600) + " 小时";
+    return text + "，剩 " + Math.floor(left / 86400) + " 天";
+  }
+
+  function setBadge(st) {
+    var pid = st.pid && st.pid !== "-";
+    var sup = st.supervisor && st.supervisor !== "-";
+    badge.className = "badge";
+    if (!pid) {
+      if (st.disabled === "1") {
+        badge.classList.add("warn");
+        badge.textContent = "已停止";
+      } else if (sup) {
+        badge.classList.add("warn");
+        badge.textContent = "启动中";
+      } else {
+        badge.textContent = "未运行";
+      }
+      return;
+    }
+    if (st.state === "connected") {
+      badge.classList.add("ok");
+      badge.textContent = "已连接";
+    } else {
+      badge.classList.add("warn");
+      badge.textContent = "运行中";
+    }
+  }
+
+  function renderStatus(st) {
+    status = st;
+    setText("version", st.version ? "v" + st.version : null);
+    setBadge(st);
+    var stateText = st.state || "-";
+    if (st.pid === "-") stateText = st.disabled === "1" ? "已停止" : "未运行";
+    setText("st-state", stateText);
+    setText("st-ip", st.virtual_ip);
+    setText("st-live", st.live_dev);
+    setText("st-underlay", st.underlay);
+    var group = [st.group, st.nick].filter(Boolean).join(" / ");
+    setText("st-group", group);
+    setText("st-uptime", fmtUptime(st.uptime_sec));
+    setText("st-pid", st.pid);
+    setText("st-token", fmtToken(st.token_exp));
+    document.getElementById("st-error").textContent = st.error || "无";
+    document.getElementById("btn-start").disabled = busy || st.pid !== "-";
+    document.getElementById("btn-stop").disabled = busy || (st.pid === "-" && st.supervisor === "-");
+    document.getElementById("btn-restart").disabled = busy;
+  }
+
+  function showMsg(el, text, ok) {
+    el.textContent = text;
+    el.className = "msg" + (ok === true ? " ok" : ok === false ? " err" : "");
+  }
+
+  function refreshStatus() {
+    if (!hasBridge() || busy) return Promise.resolve();
+    busy = true;
+    return ctl("status").then(function (r) {
+      if (r.errno !== 0) throw new Error(r.stderr || ("status errno " + r.errno));
+      renderStatus(parseKV(r.stdout));
+      if (tab === "logs") return refreshLog();
+    }).catch(function (e) {
+      showMsg(msg, "状态读取失败：" + e.message, false);
+    }).finally(function () {
+      busy = false;
+      if (status.pid !== undefined) renderStatus(status);
+    });
+  }
+
+  function refreshLog() {
+    return ctl("logs 200").then(function (r) {
+      var nearBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 40;
+      logEl.textContent = (r.stdout || r.stderr || "(空)").replace(/\s+$/, "");
+      if (nearBottom) logEl.scrollTop = logEl.scrollHeight;
+    });
+  }
+
+  var FIELDS = [
+    { group: "登录与账号" },
+    { k: "enabled", label: "启用", hint: "0 时 service.sh 直接退出；WebUI 启动也会被拒绝", type: "bool1" },
+    { k: "login_mode", label: "登录模式", hint: "账号模式直接登录；Token 模式复用已签发的 token", type: "select", opts: [["account", "账号密码"], ["token", "Token"]] },
+    { k: "account", label: "账号", login: "account", type: "text" },
+    { k: "password", label: "密码", login: "account", type: "secret" },
+    { k: "login_fallback_token", label: "账号失败后回退 token", login: "account", type: "boolT" },
+    { k: "access_token", label: "access_token", login: "token", hint: "JWT", type: "secret" },
+    { k: "refresh_token", label: "refresh_token", login: "token", type: "secret" },
+    { k: "device_token", label: "device_token", login: "token", hint: "覆盖 JWT 内的设备标识", type: "secret" },
+    { k: "token_prefs", label: "token_prefs", login: "token", hint: "官方 app config.xml 路径（可选）", type: "text" },
+
+    { group: "网络与切换" },
+    { k: "net_follow_switch", label: "跟随网络切换", hint: "Wi-Fi 与蜂窝互换后自动重启宿主", type: "bool1" },
+
+    { details: "高级参数", hint: "一般无需修改。改错 route/table 会导致成员 IP 不通。" },
+    { k: "login_extra", label: "login_extra", login: "account", hint: "作为 account_identity 发送，一般留空", type: "text" },
+    { k: "net_check_sec", label: "切换检测间隔（秒）", type: "number" },
+    { k: "net_wait_sec", label: "启动等待上限（秒）", type: "number" },
+    { k: "restart_delay", label: "异常重启延迟（秒）", type: "number" },
+    { k: "login_timeout_sec", label: "登录超时（秒）", type: "number" },
+    { k: "member_timeout_sec", label: "成员列表超时（秒）", type: "number" },
+
+    { group: "TUN 与路由" },
+    { k: "ifname", label: "TUN 接口名", type: "text" },
+    { k: "mtu", label: "MTU", type: "number" },
+    { k: "route_mode", label: "路由模式", type: "select", opts: [["rule", "rule（与主 VPN 共存）"], ["main", "main"]] },
+    { k: "table_id", label: "策略路由表", type: "number" },
+    { k: "rule_priority", label: "ip rule 优先级", type: "number" },
+    { k: "network_export", label: "全局流量", hint: "on 会与主 VPN 冲突", type: "select", opts: [["off", "off"], ["auto", "auto"], ["on", "on"]] },
+
+    { group: "底层保护" },
+    { k: "protect_mode", label: "protect_mode", type: "select", opts: [["none", "none"], ["iface", "iface"], ["mark", "mark"], ["both", "both"]] },
+    { k: "protect_iface", label: "protect_iface", hint: "auto 或接口名", type: "text" },
+    { k: "protect_iface_probe", label: "探测地址", type: "text" },
+    { k: "protect_mark", label: "SO_MARK", type: "text" },
+
+    { group: "SDK 与日志" },
+    { k: "sdk_appid", label: "sdk_appid", hint: "open.oray.com license，一般留空", type: "text" },
+    { k: "sdk_appkey", label: "sdk_appkey", type: "secret" },
+    { k: "native_log_level", label: "native_log_level", type: "number" },
+    { k: "ip_bin", label: "ip 命令路径", type: "text" }
+  ];
+
+  function truthy(v) {
+    return !(v === "0" || v === "false" || v === "no" || v === "");
+  }
+
+  function normField(f, raw) {
+    if (f.type === "bool1") return truthy(raw) ? "1" : "0";
+    if (f.type === "boolT") return truthy(raw) ? "true" : "false";
+    return raw == null ? "" : String(raw);
+  }
+
+  function applyLoginMode() {
+    var sel = document.getElementById("f-login_mode");
+    var mode = sel ? sel.value : "account";
+    Array.prototype.forEach.call(form.querySelectorAll(".field[data-login]"), function (wrap) {
+      wrap.hidden = wrap.dataset.login !== mode;
+    });
+  }
+
+  function buildForm(values) {
+    form.textContent = "";
+    var body = form;
+    FIELDS.forEach(function (f) {
+      if (f.details) {
+        var adv = document.createElement("details");
+        adv.className = "adv";
+        var sum = document.createElement("summary");
+        sum.textContent = f.details;
+        adv.appendChild(sum);
+        if (f.hint) {
+          var ah = document.createElement("div");
+          ah.className = "hint";
+          ah.textContent = f.hint;
+          adv.appendChild(ah);
+        }
+        body = document.createElement("div");
+        adv.appendChild(body);
+        form.appendChild(adv);
+        return;
+      }
+      if (f.group) {
+        var g = document.createElement("div");
+        g.className = "group";
+        g.textContent = f.group;
+        body.appendChild(g);
+        return;
+      }
+      var wrap = document.createElement("div");
+      wrap.className = "field";
+      if (f.login) wrap.dataset.login = f.login;
+      var label = document.createElement("label");
+      label.textContent = f.label;
+      label.htmlFor = "f-" + f.k;
+      wrap.appendChild(label);
+      var el;
+      if (f.type === "select") {
+        el = document.createElement("select");
+        f.opts.forEach(function (o) {
+          var opt = document.createElement("option");
+          opt.value = o[0];
+          opt.textContent = o[1];
+          el.appendChild(opt);
+        });
+      } else if (f.type === "bool1" || f.type === "boolT") {
+        el = document.createElement("select");
+        [["1", "开"], ["0", "关"]].forEach(function (o) {
+          var opt = document.createElement("option");
+          opt.value = o[0];
+          opt.textContent = o[1];
+          el.appendChild(opt);
+        });
+      } else {
+        el = document.createElement("input");
+        el.type = f.type === "number" ? "number" : (f.type === "secret" ? "password" : "text");
+        el.autocomplete = "off";
+        el.spellcheck = false;
+      }
+      el.id = "f-" + f.k;
+      el.dataset.key = f.k;
+      el.dataset.type = f.type;
+      var raw = values[f.k];
+      if (f.type === "secret") {
+        el.value = "";
+        var isSet = values[f.k + "_set"] === "1";
+        el.placeholder = isSet ? "已设置（留空保持不变）" : "未设置";
+      } else if (f.type === "bool1" || f.type === "boolT") {
+        var yes = truthy(raw);
+        el.value = yes ? "1" : "0";
+      } else {
+        el.value = raw == null ? "" : raw;
+      }
+      wrap.appendChild(el);
+      if (f.hint) {
+        var hint = document.createElement("div");
+        hint.className = "hint";
+        hint.textContent = f.hint;
+        wrap.appendChild(hint);
+      }
+      body.appendChild(wrap);
+    });
+    applyLoginMode();
+    var modeSel = document.getElementById("f-login_mode");
+    if (modeSel) modeSel.addEventListener("change", applyLoginMode);
+  }
+
+  function loadConfig() {
+    return ctl("config-get").then(function (r) {
+      if (r.errno !== 0) throw new Error(r.stderr || ("config-get errno " + r.errno));
+      var values = parseKV(r.stdout);
+      baseline = {};
+      FIELDS.forEach(function (f) {
+        if (f.group) return;
+        baseline[f.k] = normField(f, values[f.k]);
+      });
+      buildForm(values);
+      showMsg(cfgMsg, "", null);
+    }).catch(function (e) {
+      showMsg(cfgMsg, "配置读取失败：" + e.message, false);
+    });
+  }
+
+  function collectChanges() {
+    var changes = [];
+    FIELDS.forEach(function (f) {
+      if (f.group) return;
+      var el = document.getElementById("f-" + f.k);
+      if (!el) return;
+      if (f.type === "secret") {
+        if (el.value !== "") changes.push([f.k, el.value]);
+      } else {
+        var v = normField(f, el.value);
+        if (v !== baseline[f.k]) changes.push([f.k, v]);
+      }
+    });
+    return changes;
+  }
+
+  function save(restartAfter) {
+    if (busy || !form.children.length) return;
+    var changes = collectChanges();
+    busy = true;
+    var chain = Promise.resolve();
+    changes.forEach(function (c) {
+      chain = chain.then(function () {
+        return ctl("config-set " + c[0] + " " + b64(c[1])).then(function (r) {
+          if (r.errno !== 0) throw new Error((r.stderr || r.stdout || "errno " + r.errno).trim() + " [" + c[0] + "]");
+        });
+      });
+    });
+    chain.then(function () {
+      showMsg(cfgMsg, changes.length ? ("已保存 " + changes.length + " 项") : "没有改动", true);
+      return loadConfig();
+    }).then(function () {
+      if (restartAfter) {
+        showMsg(cfgMsg, "已保存，正在重启宿主…", true);
+        return ctl("restart").then(function (r) {
+          if (r.errno !== 0) throw new Error(r.stderr || "restart failed");
+          showMsg(cfgMsg, "已重启，等待重新登录", true);
+          return refreshStatus();
+        });
+      }
+      showMsg(cfgMsg, "已保存，重启后生效", true);
+    }).catch(function (e) {
+      showMsg(cfgMsg, "保存失败：" + e.message, false);
+    }).finally(function () {
+      busy = false;
+      if (status.pid !== undefined) renderStatus(status);
+    });
+  }
+
+  function action(name, confirmText) {
+    if (busy) return;
+    if (confirmText && !window.confirm(confirmText)) return;
+    busy = true;
+    renderStatus(status);
+    showMsg(msg, name === "stop" ? "正在停止…" : "正在启动…", true);
+    ctl(name).then(function (r) {
+      if (r.errno !== 0) throw new Error(r.stderr || (name + " errno " + r.errno));
+      showMsg(msg, name === "stop" ? "已停止" : (name === "restart" ? "已重启" : "已启动"), true);
+      return new Promise(function (res) { setTimeout(res, 800); }).then(refreshStatus);
+    }).catch(function (e) {
+      showMsg(msg, "操作失败：" + e.message, false);
+    }).finally(function () {
+      busy = false;
+      if (status.pid !== undefined) renderStatus(status);
+    });
+  }
+
+  document.getElementById("btn-start").onclick = function () { action("start"); };
+  document.getElementById("btn-stop").onclick = function () { action("stop", "停止连接？"); };
+  document.getElementById("btn-restart").onclick = function () { action("restart", "重启连接？"); };
+  document.getElementById("btn-log-refresh").onclick = function () {
+    showMsg(msg, "", null);
+    refreshLog();
+  };
+  document.getElementById("btn-save").onclick = function () { save(false); };
+  document.getElementById("btn-save-restart").onclick = function () { save(true); };
+  document.getElementById("btn-reload").onclick = function () { loadConfig(); };
+
+  Array.prototype.forEach.call(document.querySelectorAll(".tabs button"), function (btn) {
+    btn.onclick = function () {
+      Array.prototype.forEach.call(document.querySelectorAll(".tabs button"), function (b) {
+        b.classList.toggle("active", b === btn);
+      });
+      tab = btn.dataset.tab;
+      document.getElementById("panel-logs").classList.toggle("active", tab === "logs");
+      document.getElementById("panel-config").classList.toggle("active", tab === "config");
+      if (tab === "logs") refreshLog();
+      if (tab === "config" && !form.children.length) loadConfig();
+    };
+  });
+
+  if (!hasBridge()) {
+    banner.style.display = "block";
+    badge.textContent = "无桥接";
+  } else {
+    refreshStatus();
+    setInterval(refreshStatus, 5000);
+  }
+})();
+</script>
+</body>
+</html>

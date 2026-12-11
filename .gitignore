@@ -1,0 +1,13 @@
+# Oray proprietary SDK and APKs: provision with fetch-sdk.sh, never commit.
+/sdk/*.so
+/sdk/.source
+*.apk
+
+# Build outputs
+/out/
+/priv/
+/module/host/
+/module/lib/
+
+# Local logs and scratch
+*.log
