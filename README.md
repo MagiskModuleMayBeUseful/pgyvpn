@@ -50,11 +50,16 @@ On NixOS the NDK clang is run through `steam-run` automatically.
 ### CI build
 
 `.github/workflows/build.yml` runs on manual dispatch and monthly on the 12th
-at 00:05 Asia/Shanghai. It downloads the official PgyVisitor APK from the
+at 00:13 Asia/Shanghai. It downloads the official PgyVisitor APK from the
 distributor linked by Oray (or from `PGY_APK_URL` if that secret is set),
 extracts the SDK with `./fetch-sdk.sh --strict`, builds the module, and uploads
 the ready-to-flash `pgyvpn-0.2.0.zip` as an artifact. `--strict` makes the
 build fail if Oray ships a different SDK than the 1.1.1.6 the wrappers target.
+
+GitHub's `schedule` is best-effort: it can be delayed by tens of minutes or
+skipped. For an exact monthly trigger, call `gh workflow run build.yml` from
+an external timer (systemd timer or cron) on an always-on machine; keep the
+in-repo schedule only as a fallback.
 
 The SDK `.so` is never committed to git; the workflow downloads the APK and
 extracts it at build time. The artifact therefore contains the Oray library:

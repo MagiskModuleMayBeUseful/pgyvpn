@@ -3,10 +3,10 @@ name: build
 on:
   workflow_dispatch:
   schedule:
+    # Best effort only. GitHub schedules can be delayed or skipped; use an
+    # external timer to dispatch this workflow when the exact time matters.
     # 00:13 on the 12th in Asia/Shanghai (UTC+8) = 16:13 UTC on the 11th.
     - cron: "13 16 11 * *"
-    # Temporary: verify the scheduled path; removed after the first run.
-    - cron: "*/10 * * * *"
 
 permissions:
   contents: read
