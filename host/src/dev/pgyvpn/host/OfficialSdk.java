@@ -6,8 +6,11 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.lang.reflect.InvocationHandler;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -205,6 +208,89 @@ final class OfficialSdk {
         return result;
     }
 
+    List<MemberInfo> buildMembers(Object client, SessionInfo session, Log logger) {
+        Map<Long, String> groups = new LinkedHashMap<Long, String>();
+        try {
+            Object[] groupArray = (Object[]) call(client, "GetGroups");
+            if (groupArray != null) {
+                for (Object group : groupArray) {
+                    try {
+                        groups.put(Long.valueOf(longField(group, "groupId")),
+                                stringField(group, "name"));
+                    } catch (ReflectiveOperationException e) {
+                        logger.debug("read group for members failed: " + e);
+                    }
+                }
+            }
+        } catch (ReflectiveOperationException e) {
+            logger.debug("read groups for members failed: " + e);
+        }
+        if (session != null && session.groupId != 0 && !groups.containsKey(session.groupId)) {
+            groups.put(Long.valueOf(session.groupId), session.groupName);
+        }
+        // The same member can appear under more than one group entry, and
+        // groups can share a name. Keep one card per member, preferring the
+        // session group for its label.
+        Map<Long, MemberInfo> unique = new LinkedHashMap<Long, MemberInfo>();
+        for (Map.Entry<Long, String> entry : groups.entrySet()) {
+            long groupId = entry.getKey().longValue();
+            if (groupId == 0) {
+                continue;
+            }
+            try {
+                Object[] members = (Object[]) call(client, "GetGroupMembers", entry.getKey());
+                if (members == null) {
+                    continue;
+                }
+                for (Object member : members) {
+                    try {
+                        MemberInfo info = memberInfo(member, groupId, entry.getValue(), session);
+                        MemberInfo existing = unique.get(Long.valueOf(info.id));
+                        if (existing == null
+                                || (session != null && info.groupId == session.groupId
+                                        && existing.groupId != session.groupId)) {
+                            unique.put(Long.valueOf(info.id), info);
+                        }
+                    } catch (ReflectiveOperationException e) {
+                        logger.debug("read member failed: " + e);
+                    }
+                }
+            } catch (ReflectiveOperationException e) {
+                logger.debug("read members for group " + groupId + " failed: " + e);
+            }
+        }
+        return new ArrayList<MemberInfo>(unique.values());
+    }
+
+    private MemberInfo memberInfo(Object member, long groupId, String groupName,
+            SessionInfo session) throws ReflectiveOperationException {
+        MemberInfo info = new MemberInfo();
+        info.id = longField(member, "id");
+        info.groupId = groupId;
+        info.groupName = groupName == null ? "" : groupName;
+        info.name = stringField(member, "name");
+        info.nick = stringField(member, "nick");
+        info.mac = stringField(member, "mac");
+        info.online = boolField(member, "online");
+        String virtualIp = Ip.fromLeLong(longField(member, "virtualIp"));
+        info.virtualIp = Ip.isIPv4(virtualIp) && !"0.0.0.0".equals(virtualIp) ? virtualIp : "";
+        info.type = enumName(field(member, "tp"));
+        info.role = enumName(field(member, "role"));
+        info.platform = enumName(field(member, "platform"));
+        info.tunnelType = enumName(field(member, "tunnelType"));
+        info.tunnelPreset = enumName(field(member, "tunnelPresets"));
+        info.subGroupId = longField(member, "subGroupId");
+        String lanIp = Ip.fromLeLong(longField(member, "lanIp"));
+        String lanMask = Ip.fromLeLong(longField(member, "lanMask"));
+        if (Ip.isIPv4(lanIp) && !"0.0.0.0".equals(lanIp)) {
+            info.lanIp = lanIp;
+            int prefix = Ip.prefixFromMask(lanMask);
+            info.lanPrefix = prefix > 0 ? prefix : 0;
+        }
+        info.self = session != null && session.memberId != 0 && info.id == session.memberId;
+        return info;
+    }
+
     private void addMemberRoutes(Set<String> result, Object member, Log logger)
             throws ReflectiveOperationException {
         String virtualIp = Ip.fromLeLong(longField(member, "virtualIp"));
@@ -317,6 +403,26 @@ final class OfficialSdk {
             }
         }
         throw new NoSuchMethodException(key);
+    }
+
+    static final class MemberInfo {
+        long id;
+        long groupId;
+        String groupName = "";
+        String name = "";
+        String nick = "";
+        String virtualIp = "";
+        boolean online;
+        String mac = "";
+        String type = "";
+        String role = "";
+        String platform = "";
+        String tunnelType = "";
+        String tunnelPreset = "";
+        long subGroupId;
+        String lanIp = "";
+        int lanPrefix;
+        boolean self;
     }
 
     static final class SessionInfo {

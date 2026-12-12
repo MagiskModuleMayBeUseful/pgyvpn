@@ -130,6 +130,13 @@ bridge and offers:
   every 5 s while open;
 - start / stop / restart (writes or clears the `disable` flag);
 - host logs (`pgy-host.log` tail, last 200 lines);
+- a "设备" tab listing the members visible to the account in the current
+  groups: online state, virtual IP, LAN IP/prefix, platform, member type,
+  tunnel type, group name and MAC, with the current device marked. The list
+  comes from the SDK's member callbacks and `run/members.json`; it only
+  includes members the account is allowed to see, and there is no public WAN
+  IP. Platform and tunnel values can be `UNKNOWN` when the peer does not
+  report them. Members also present in multiple group entries are shown once;
 - a config editor that shows only the fields relevant to the selected login
   mode (account/password/fallback for account mode; token fields for token
   mode); routing, underlay, SDK and timing knobs live under a collapsed

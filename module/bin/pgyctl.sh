@@ -5,6 +5,7 @@
 #   pgyctl.sh status
 #   pgyctl.sh start | stop | restart
 #   pgyctl.sh logs [lines]
+#   pgyctl.sh members
 #   pgyctl.sh config-get
 #   pgyctl.sh config-set <key> <base64(value)>
 
@@ -132,6 +133,7 @@ stop_host() {
     # app_process dies on SIGTERM without running the JVM shutdown hook, so
     # the shell has to do the cleanup the hook would have done.
     cleanup_routes
+    rm -f "$BASE/run/members.json"
     printf '{"state":"stopped","updated":%s}\n' "$(date +%s)" > "$STATUS.tmp" 2>/dev/null \
         && mv -f "$STATUS.tmp" "$STATUS" 2>/dev/null
     set_module_desc "已停止"
@@ -226,6 +228,13 @@ case "$1" in
             die "no log yet"
         fi
         ;;
+    members)
+        if [ -f "$BASE/run/members.json" ]; then
+            cat "$BASE/run/members.json"
+        else
+            printf '%s\n' '{"members":[]}'
+        fi
+        ;;
     config-get)
         config_get
         ;;
@@ -272,7 +281,7 @@ case "$1" in
         echo "ok=$key"
         ;;
     *)
-        die "usage: pgyctl.sh {status|start|stop|restart|logs|config-get|config-set}"
+        die "usage: pgyctl.sh {status|start|stop|restart|logs|members|config-get|config-set}"
         ;;
 esac
 exit 0

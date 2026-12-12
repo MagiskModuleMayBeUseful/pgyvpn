@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -35,12 +36,14 @@ public final class Main {
     private static final AtomicBoolean shuttingDown = new AtomicBoolean();
     private static final AtomicBoolean refreshQueued = new AtomicBoolean();
     private static final AtomicBoolean tokenRefreshQueued = new AtomicBoolean();
+    private static final AtomicBoolean membersRefreshQueued = new AtomicBoolean();
     private static final AtomicLong lastRelogin = new AtomicLong();
     private static final AtomicLong lastTokenRefresh = new AtomicLong();
     private static boolean tokenFromAccount;
     private static volatile PrefsTokens tokenCache;
     private static File dataDir;
     private static File statusFile;
+    private static File membersFile;
     private static File modulePropFile;
     private static boolean moduleDescFailed;
     private static String sdkLibPath;
@@ -83,7 +86,10 @@ public final class Main {
         }
         log = Log.open(new File(dataDir, "pgy-host.log"));
         statusFile = new File(new File(dataDir, "run"), "status.json");
+        membersFile = new File(new File(dataDir, "run"), "members.json");
         config = Config.load(new File(dataDir, "config.env"), log);
+        writeStatus("starting", null);
+        membersFile.delete();
         log.info("pgy-host starting: data=" + dataDir + ", sdkLib=" + sdkLibPath
                 + ", ifname=" + config.ifname + ", routeMode=" + config.routeMode);
         try {
@@ -179,6 +185,11 @@ public final class Main {
             @Override
             public void run() {
                 requestRelogin();
+            }
+        }, new Runnable() {
+            @Override
+            public void run() {
+                requestMembersRefresh();
             }
         });
 
@@ -522,6 +533,27 @@ public final class Main {
         });
     }
 
+    private static void requestMembersRefresh() {
+        if (shuttingDown.get() || client == null || tunFd <= 0) {
+            return;
+        }
+        if (!membersRefreshQueued.compareAndSet(false, true)) {
+            return;
+        }
+        worker.submit(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Thread.sleep(500);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                membersRefreshQueued.set(false);
+                writeMembers();
+            }
+        });
+    }
+
     private static void refreshRoutesNow() {
         if (shuttingDown.get() || tunFd <= 0 || client == null) {
             return;
@@ -537,6 +569,7 @@ public final class Main {
             }
             routes.apply(cidrs);
             writeStatus("connected", null);
+            writeMembers();
         } catch (Throwable t) {
             log.error("refresh routes failed: " + Log.stack(t));
         }
@@ -668,6 +701,70 @@ public final class Main {
         }
     }
 
+    private static synchronized void writeMembers() {
+        if (membersFile == null || sdk == null || client == null || sessionInfo == null) {
+            return;
+        }
+        try {
+            List<OfficialSdk.MemberInfo> members = sdk.buildMembers(client, sessionInfo, log);
+            StringBuilder json = new StringBuilder();
+            json.append('{');
+            json.append("\"updated\":").append(System.currentTimeMillis());
+            json.append(",\"self_id\":").append(sessionInfo.memberId);
+            json.append(",\"group_id\":").append(sessionInfo.groupId);
+            json.append(",\"group\":\"").append(escape(sessionInfo.groupName)).append("\"");
+            json.append(",\"members\":[");
+            for (int i = 0; i < members.size(); i++) {
+                OfficialSdk.MemberInfo member = members.get(i);
+                if (i > 0) {
+                    json.append(',');
+                }
+                json.append('{');
+                json.append("\"id\":").append(member.id);
+                json.append(",\"group_id\":").append(member.groupId);
+                json.append(",\"group\":\"").append(escape(member.groupName)).append("\"");
+                json.append(",\"name\":\"").append(escape(member.name)).append("\"");
+                json.append(",\"nick\":\"").append(escape(member.nick)).append("\"");
+                json.append(",\"virtual_ip\":\"").append(escape(member.virtualIp)).append("\"");
+                json.append(",\"online\":").append(member.online);
+                json.append(",\"mac\":\"").append(escape(member.mac)).append("\"");
+                json.append(",\"type\":\"").append(escape(member.type)).append("\"");
+                json.append(",\"role\":\"").append(escape(member.role)).append("\"");
+                json.append(",\"platform\":\"").append(escape(member.platform)).append("\"");
+                json.append(",\"tunnel_type\":\"").append(escape(member.tunnelType)).append("\"");
+                json.append(",\"tunnel_preset\":\"").append(escape(member.tunnelPreset)).append("\"");
+                json.append(",\"sub_group_id\":").append(member.subGroupId);
+                json.append(",\"lan_ip\":\"").append(escape(member.lanIp)).append("\"");
+                json.append(",\"lan_prefix\":").append(member.lanPrefix);
+                json.append(",\"self\":").append(member.self);
+                json.append('}');
+            }
+            json.append("]}");
+            File runDir = membersFile.getParentFile();
+            if (runDir != null && !runDir.isDirectory() && !runDir.mkdirs()) {
+                return;
+            }
+            File tmp = new File(membersFile.getPath() + ".tmp");
+            FileOutputStream output = new FileOutputStream(tmp);
+            try {
+                output.write(json.toString().getBytes(StandardCharsets.UTF_8));
+            } finally {
+                output.close();
+            }
+            tmp.setReadable(false, false);
+            tmp.setWritable(false, false);
+            tmp.setExecutable(false, false);
+            tmp.setReadable(true, true);
+            tmp.setWritable(true, true);
+            if (!tmp.renameTo(membersFile)) {
+                membersFile.delete();
+                tmp.renameTo(membersFile);
+            }
+        } catch (Throwable t) {
+            log.warn("write members failed: " + t);
+        }
+    }
+
     private static void updateModuleDesc(String state, OfficialSdk.SessionInfo info) {
         String desc;
         if ("connected".equals(state)) {
@@ -767,7 +864,43 @@ public final class Main {
     }
 
     private static String escape(String value) {
-        return value == null ? "" : value.replace("\\", "\\\\").replace("\"", "\\\"");
+        if (value == null) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder(value.length() + 8);
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            switch (c) {
+                case '\\':
+                    out.append("\\\\");
+                    break;
+                case '"':
+                    out.append("\\\"");
+                    break;
+                case '\n':
+                    out.append("\\n");
+                    break;
+                case '\r':
+                    out.append("\\r");
+                    break;
+                case '\t':
+                    out.append("\\t");
+                    break;
+                case '\b':
+                    out.append("\\b");
+                    break;
+                case '\f':
+                    out.append("\\f");
+                    break;
+                default:
+                    if (c < 0x20) {
+                        out.append(String.format("\\u%04x", (int) c));
+                    } else {
+                        out.append(c);
+                    }
+            }
+        }
+        return out.toString();
     }
 
     private static void shutdown() {

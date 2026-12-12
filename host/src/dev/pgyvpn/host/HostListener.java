@@ -11,6 +11,7 @@ final class HostListener implements InvocationHandler {
     private final Log log;
     private final Runnable refreshRoutes;
     private final Runnable forceRelogin;
+    private final Runnable refreshMembers;
 
     private volatile CountDownLatch attemptLatch = new CountDownLatch(1);
     private volatile CountDownLatch memberLatch = new CountDownLatch(1);
@@ -24,11 +25,13 @@ final class HostListener implements InvocationHandler {
     private volatile int consecutiveLoginErrors;
     private volatile boolean restartRequested;
 
-    HostListener(OfficialSdk sdk, Log log, Runnable refreshRoutes, Runnable forceRelogin) {
+    HostListener(OfficialSdk sdk, Log log, Runnable refreshRoutes, Runnable forceRelogin,
+            Runnable refreshMembers) {
         this.sdk = sdk;
         this.log = log;
         this.refreshRoutes = refreshRoutes;
         this.forceRelogin = forceRelogin;
+        this.refreshMembers = refreshMembers;
     }
 
     Object proxy() {
@@ -130,6 +133,18 @@ final class HostListener implements InvocationHandler {
                     log.info("callback onMemberUpdate: " + count(args[0]) + " members");
                     refreshRoutes.run();
                     return null;
+                case "onMemberAdd":
+                    log.info("callback onMemberAdd");
+                    refreshRoutes.run();
+                    return null;
+                case "onMemberDel":
+                    log.info("callback onMemberDel");
+                    refreshRoutes.run();
+                    return null;
+                case "onMemberModify":
+                    log.info("callback onMemberModify");
+                    refreshRoutes.run();
+                    return null;
                 case "onGroupSuccess":
                     membersReady = true;
                     consecutiveLoginErrors = 0;
@@ -140,6 +155,14 @@ final class HostListener implements InvocationHandler {
                 case "onGroupInfoUpdate":
                     log.info("callback onGroupInfoUpdate: " + count(args[0]) + " groups");
                     refreshRoutes.run();
+                    return null;
+                case "onGroupNameChanged":
+                    log.info("callback onGroupNameChanged");
+                    refreshMembers.run();
+                    return null;
+                case "onSubGroupUpdate":
+                    log.info("callback onSubGroupUpdate: " + count(args[0]) + " subgroups");
+                    refreshMembers.run();
                     return null;
                 case "onBypassChanged":
                     log.info("callback onBypassChanged: " + count(args[0]) + " routes");
@@ -159,6 +182,7 @@ final class HostListener implements InvocationHandler {
                 case "onMemberConnectTypeChanged":
                     log.info("callback onMemberConnectTypeChanged: id=" + args[0]
                             + ", type=" + args[1] + ", preset=" + args[2]);
+                    refreshMembers.run();
                     return null;
                 default:
                     log.debug("callback " + name + " " + Arrays.toString(args));

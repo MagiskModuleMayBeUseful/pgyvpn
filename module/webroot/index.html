@@ -82,6 +82,31 @@ footer { color:#5c6875; font-size:11px; text-align:center; margin-top:18px; }
   display:none; background:#3a1c1c; border:1px solid #5a2a2a; color:#ffc9c9;
   border-radius:10px; padding:10px 12px; margin-bottom:12px; font-size:13px;
 }
+.members-bar { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+.members-bar .sub { flex:1; min-width:0; overflow-wrap:anywhere; }
+.members-bar button { flex:0 0 auto; min-height:34px; padding:6px 12px; }
+.members { display:flex; flex-direction:column; gap:8px; }
+.member { border:1px solid var(--line); border-radius:10px; padding:10px; background:#11161c; }
+.member.offline { opacity:.62; }
+.member-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.member-name { font-weight:600; word-break:break-all; }
+.member-sub { color:var(--dim); font-size:12px; }
+.pill {
+  font-size:11px; line-height:1.4; padding:2px 7px; border-radius:999px;
+  border:1px solid var(--line); color:var(--dim); white-space:nowrap;
+}
+.pill.online { color:var(--ok); border-color:#1f4a33; background:#12281c; }
+.pill.self { color:#cfe4ff; border-color:#24507c; background:#17324f; }
+.member-meta {
+  display:grid; grid-template-columns:repeat(2, minmax(0,1fr));
+  gap:4px 10px; margin-top:8px; font-size:12px;
+}
+.member-meta .k { color:var(--dim); font-size:11px; }
+.member-meta .v { word-break:break-all; }
+.members-empty { color:var(--dim); text-align:center; padding:18px 8px; }
+@media (max-width:340px) {
+  .member-meta { grid-template-columns:1fr; }
+}
 </style>
 </head>
 <body>
@@ -119,6 +144,7 @@ footer { color:#5c6875; font-size:11px; text-align:center; margin-top:18px; }
 
 <div class="tabs">
   <button class="active" data-tab="logs">日志</button>
+  <button data-tab="members">设备</button>
   <button data-tab="config">配置</button>
 </div>
 
@@ -128,6 +154,19 @@ footer { color:#5c6875; font-size:11px; text-align:center; margin-top:18px; }
       <button id="btn-log-refresh">刷新日志</button>
     </div>
     <pre class="log" id="log">-</pre>
+  </div>
+</div>
+
+<div class="panel" id="panel-members">
+  <div class="card">
+    <div class="members-bar">
+      <div class="sub" id="members-summary">未连接</div>
+      <button id="btn-members-refresh">刷新</button>
+    </div>
+    <div class="members" id="members-list">
+      <div class="members-empty">连接后显示同一网络内的设备</div>
+    </div>
+    <div class="msg" id="members-msg"></div>
   </div>
 </div>
 
@@ -157,9 +196,13 @@ footer { color:#5c6875; font-size:11px; text-align:center; margin-top:18px; }
   var cfgMsg = document.getElementById("cfg-msg");
   var logEl = document.getElementById("log");
   var form = document.getElementById("form");
+  var membersMsg = document.getElementById("members-msg");
+  var membersList = document.getElementById("members-list");
+  var membersSummary = document.getElementById("members-summary");
   var status = {};
   var baseline = {};
   var busy = false;
+  var membersBusy = false;
   var tab = "logs";
   var execSeq = 0;
 
@@ -303,6 +346,9 @@ footer { color:#5c6875; font-size:11px; text-align:center; margin-top:18px; }
     if (st.state === "connected") {
       badge.classList.add("ok");
       badge.textContent = "已连接";
+    } else if (st.state === "starting") {
+      badge.classList.add("warn");
+      badge.textContent = "启动中";
     } else {
       badge.classList.add("warn");
       badge.textContent = "运行中";
@@ -313,7 +359,9 @@ footer { color:#5c6875; font-size:11px; text-align:center; margin-top:18px; }
     status = st;
     setText("version", st.version ? "v" + st.version : null);
     setBadge(st);
-    var stateText = st.state || "-";
+    var stateText = st.state === "connected" ? "已连接"
+      : st.state === "starting" ? "启动中"
+      : st.state === "stopped" ? "已停止" : (st.state || "-");
     if (st.pid === "-") stateText = st.disabled === "1" ? "已停止" : "未运行";
     setText("st-state", stateText);
     setText("st-ip", st.virtual_ip);
@@ -328,6 +376,7 @@ footer { color:#5c6875; font-size:11px; text-align:center; margin-top:18px; }
     document.getElementById("btn-start").disabled = busy || st.pid !== "-";
     document.getElementById("btn-stop").disabled = busy || (st.pid === "-" && st.supervisor === "-");
     document.getElementById("btn-restart").disabled = busy;
+    if (tab === "members" && !membersConnected()) renderMembers(null);
   }
 
   function showMsg(el, text, ok) {
@@ -342,6 +391,7 @@ footer { color:#5c6875; font-size:11px; text-align:center; margin-top:18px; }
       if (r.errno !== 0) throw new Error(r.stderr || ("status errno " + r.errno));
       renderStatus(parseKV(r.stdout));
       if (tab === "logs") return refreshLog();
+      if (tab === "members") return refreshMembers();
     }).catch(function (e) {
       showMsg(msg, "状态读取失败：" + e.message, false);
     }).finally(function () {
@@ -355,6 +405,179 @@ footer { color:#5c6875; font-size:11px; text-align:center; margin-top:18px; }
       var nearBottom = logEl.scrollHeight - logEl.scrollTop - logEl.clientHeight < 40;
       logEl.textContent = (r.stdout || r.stderr || "(空)").replace(/\s+$/, "");
       if (nearBottom) logEl.scrollTop = logEl.scrollHeight;
+    });
+  }
+
+  var PLATFORM_LABELS = {
+    PGY_SDWAN_PLATFORM_WINDOWS: "Windows",
+    PGY_SDWAN_PLATFORM_LINUX: "Linux",
+    PGY_SDWAN_PLATFORM_ANDROID: "Android",
+    PGY_SDWAN_PLATFORM_IOS: "iOS",
+    PGY_SDWAN_PLATFORM_MAC: "macOS",
+    PGY_SDWAN_PLATFORM_UNKNOWN: "未知"
+  };
+  var MEMBER_TYPE_LABELS = {
+    PGY_SDWAN_MEMBER_TYPE_ROUTER: "路由器",
+    PGY_SDWAN_MEMBER_TYPE_CLIENT: "客户端",
+    PGY_SDWAN_MEMBER_TYPE_GATEWAY: "网关",
+    PGY_SDWAN_MEMBER_TYPE_UNKNOWN: "未知"
+  };
+  var TUNNEL_LABELS = {
+    PGY_SDWAN_TUNNEL_TYPE_FORWARD: "转发",
+    PGY_SDWAN_TUNNEL_TYPE_P2P_UDP: "P2P UDP",
+    PGY_SDWAN_TUNNEL_TYPE_P2P_TCP: "P2P TCP",
+    PGY_SDWAN_TUNNEL_TYPE_P2P_STAR: "P2P 星型",
+    PGY_SDWAN_TUNNEL_TYPE_FORWARD_UDP: "转发 UDP",
+    PGY_SDWAN_TUNNEL_TYPE_FORWARD_TCP: "转发 TCP",
+    PGY_SDWAN_TUNNEL_TYPE_FORWARD_STAR: "转发星型",
+    PGY_SDWAN_TUNNEL_TYPE_UNKNOWN: "未知"
+  };
+
+  function enumLabel(map, value, prefix) {
+    var key = String(value || "");
+    if (map[key]) return map[key];
+    var tail = key.indexOf(prefix) === 0 ? key.slice(prefix.length) : key;
+    return tail || "-";
+  }
+
+  function fmtClock(ms) {
+    var n = Number(ms);
+    if (!n) return "-";
+    if (n < 100000000000) n *= 1000;
+    var d = new Date(n);
+    var pad = function (x) { return (x < 10 ? "0" : "") + x; };
+    return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+  }
+
+  function membersConnected() {
+    return !!status && status.state === "connected" && !!status.pid && status.pid !== "-";
+  }
+
+  function appendMembersEmpty(text) {
+    var el = document.createElement("div");
+    el.className = "members-empty";
+    el.textContent = text;
+    membersList.appendChild(el);
+  }
+
+  function addMemberMeta(parent, label, value, mono) {
+    var item = document.createElement("div");
+    var k = document.createElement("div");
+    var v = document.createElement("div");
+    k.className = "k";
+    v.className = "v" + (mono ? " mono" : "");
+    k.textContent = label;
+    v.textContent = value === undefined || value === null || value === "" ? "-" : String(value);
+    item.appendChild(k);
+    item.appendChild(v);
+    parent.appendChild(item);
+  }
+
+  function tunnelLabel(member) {
+    var type = String(member.tunnel_type || "");
+    if (!type || type === "PGY_SDWAN_TUNNEL_TYPE_UNKNOWN") {
+      type = member.tunnel_preset || type;
+    }
+    return enumLabel(TUNNEL_LABELS, type, "PGY_SDWAN_TUNNEL_TYPE_");
+  }
+
+  function renderMember(member) {
+    var title = member.nick || member.name || "未命名设备";
+    var card = document.createElement("div");
+    card.className = "member" + (member.online ? "" : " offline");
+
+    var head = document.createElement("div");
+    head.className = "member-head";
+    var name = document.createElement("div");
+    name.className = "member-name";
+    name.textContent = title;
+    head.appendChild(name);
+    if (member.name && member.name !== title) {
+      var sub = document.createElement("div");
+      sub.className = "member-sub";
+      sub.textContent = member.name;
+      head.appendChild(sub);
+    }
+    var online = document.createElement("span");
+    online.className = "pill" + (member.online ? " online" : "");
+    online.textContent = member.online ? "在线" : "离线";
+    head.appendChild(online);
+    if (member.self) {
+      var self = document.createElement("span");
+      self.className = "pill self";
+      self.textContent = "本机";
+      head.appendChild(self);
+    }
+
+    var meta = document.createElement("div");
+    meta.className = "member-meta";
+    addMemberMeta(meta, "虚拟 IP", member.virtual_ip, true);
+    var lan = member.lan_ip || "";
+    if (lan && Number(member.lan_prefix) > 0) lan += "/" + member.lan_prefix;
+    addMemberMeta(meta, "内网 IP", lan, true);
+    addMemberMeta(meta, "平台", enumLabel(PLATFORM_LABELS, member.platform, "PGY_SDWAN_PLATFORM_"));
+    addMemberMeta(meta, "类型", enumLabel(MEMBER_TYPE_LABELS, member.type, "PGY_SDWAN_MEMBER_TYPE_"));
+    addMemberMeta(meta, "连接", tunnelLabel(member));
+    if (member.group) addMemberMeta(meta, "分组", member.group);
+    if (member.mac) addMemberMeta(meta, "MAC", member.mac, true);
+
+    card.appendChild(head);
+    card.appendChild(meta);
+    return card;
+  }
+
+  function renderMembers(data) {
+    membersList.textContent = "";
+    if (!membersConnected()) {
+      membersSummary.textContent = "未连接";
+      appendMembersEmpty("连接后显示同一网络内的设备");
+      return;
+    }
+    var members = data && Array.isArray(data.members) ? data.members : [];
+    if (!members.length) {
+      membersSummary.textContent = "暂无成员数据";
+      appendMembersEmpty("等待成员信息…");
+      return;
+    }
+    var online = 0;
+    var groupNames = {};
+    members.forEach(function (m) {
+      if (m.online) online++;
+      if (m.group) groupNames[m.group] = true;
+    });
+    var parts = [members.length + " 台设备", online + " 在线"];
+    var names = Object.keys(groupNames);
+    if (names.length === 1) parts.push(names[0]);
+    if (data.updated) parts.push(fmtClock(data.updated) + " 更新");
+    membersSummary.textContent = parts.join(" · ");
+
+    members.slice().sort(function (a, b) {
+      if (!!b.self !== !!a.self) return a.self ? -1 : 1;
+      if (!!b.online !== !!a.online) return a.online ? -1 : 1;
+      return String(a.nick || a.name || "").localeCompare(String(b.nick || b.name || ""));
+    }).forEach(function (m) {
+      membersList.appendChild(renderMember(m));
+    });
+  }
+
+  function refreshMembers() {
+    if (!hasBridge() || membersBusy) return Promise.resolve();
+    if (!membersConnected()) {
+      renderMembers(null);
+      showMsg(membersMsg, "", null);
+      return Promise.resolve();
+    }
+    membersBusy = true;
+    return ctl("members").then(function (r) {
+      if (r.errno !== 0) throw new Error(r.stderr || ("members errno " + r.errno));
+      var text = (r.stdout || "").trim();
+      renderMembers(text ? JSON.parse(text) : { members: [] });
+      showMsg(membersMsg, "", null);
+    }).catch(function (e) {
+      renderMembers(null);
+      showMsg(membersMsg, "设备读取失败：" + e.message, false);
+    }).finally(function () {
+      membersBusy = false;
     });
   }
 
@@ -596,6 +819,10 @@ footer { color:#5c6875; font-size:11px; text-align:center; margin-top:18px; }
     showMsg(msg, "", null);
     refreshLog();
   };
+  document.getElementById("btn-members-refresh").onclick = function () {
+    showMsg(membersMsg, "", null);
+    refreshMembers();
+  };
   document.getElementById("btn-save").onclick = function () { save(false); };
   document.getElementById("btn-save-restart").onclick = function () { save(true); };
   document.getElementById("btn-reload").onclick = function () { loadConfig(); };
@@ -607,8 +834,10 @@ footer { color:#5c6875; font-size:11px; text-align:center; margin-top:18px; }
       });
       tab = btn.dataset.tab;
       document.getElementById("panel-logs").classList.toggle("active", tab === "logs");
+      document.getElementById("panel-members").classList.toggle("active", tab === "members");
       document.getElementById("panel-config").classList.toggle("active", tab === "config");
       if (tab === "logs") refreshLog();
+      if (tab === "members") refreshMembers();
       if (tab === "config" && !form.children.length) loadConfig();
     };
   });
