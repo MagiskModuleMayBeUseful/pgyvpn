@@ -81,8 +81,12 @@ artifact, so publish it only if you have the right to redistribute it.
 - `login_mode=account` with `account=` / `password=` (no app needed).
 - `login_mode=token` with `access_token=` and optional `refresh_token=`,
   `device_token=`; `token_prefs=` can import the official app's `config.xml` if
-  it happens to be installed. The access token is a JWT; its `exp` bounds how
-  long a process restart can log in without a refresh.
+  it happens to be installed. The access token is a JWT. If it is expired or
+  within 5 minutes of `exp` when starting, or while running, the host refreshes
+  it with the stored refresh token through the official
+  `/authorize/refreshing` API and writes the new `access_token` /
+  `refresh_token` back to `config.env` (mode 600). Accepted account logins
+  also persist their fresh tokens.
 
 ### Testing account login
 
@@ -112,9 +116,9 @@ mode. The module does not bypass licensing, and with
 makes the supervisor wait 5 min before retrying.
 
 Keep `login_mode=token` if you do not want the account password stored in
-`config.env`; token mode is also what a cross-day restart depends on. The
-panel shows the token's `exp` so an expired token is visible before a restart
-tries to use it.
+`config.env`; token mode now refreshes across days as long as the refresh
+token itself is still valid. The panel shows the token's `exp` so an expired
+token is visible before a restart tries to use it.
 
 ## Control panel
 

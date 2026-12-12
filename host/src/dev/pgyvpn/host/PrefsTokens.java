@@ -16,20 +16,24 @@ final class PrefsTokens {
             "\"(isa|exp)\"\\s*:\\s*(\\d+)");
     private static final Pattern DEVICE_CLAIM = Pattern.compile(
             "\"(?:device_token|deviceid)\"\\s*:\\s*\"([^\"]+)\"");
+    private static final Pattern SER_CLAIM = Pattern.compile(
+            "\"ser\"\\s*:\\s*\"([^\"]+)\"");
 
     final String accessToken;
     final String refreshToken;
     final long issueTime;
     final long expireTime;
     final String deviceToken;
+    final String authHost;
 
     private PrefsTokens(String accessToken, String refreshToken, long issueTime, long expireTime,
-            String deviceToken) {
+            String deviceToken, String authHost) {
         this.accessToken = accessToken;
         this.refreshToken = refreshToken;
         this.issueTime = issueTime;
         this.expireTime = expireTime;
         this.deviceToken = deviceToken;
+        this.authHost = authHost;
     }
 
     static PrefsTokens fromTokens(String accessToken, String refreshToken) {
@@ -38,7 +42,7 @@ final class PrefsTokens {
         long expire = times == null ? 0 : times[1];
         String device = parseJwtDevice(accessToken);
         return new PrefsTokens(accessToken, refreshToken == null ? "" : refreshToken,
-                issue, expire, device);
+                issue, expire, device, parseJwtClaim(accessToken, SER_CLAIM));
     }
 
     static PrefsTokens read(Config config, Log log) {
@@ -56,7 +60,8 @@ final class PrefsTokens {
                     + ", device=" + (device.isEmpty() ? "-" : device));
             return new PrefsTokens(access,
                     config.refreshToken == null ? "" : config.refreshToken,
-                    issue, expire, device == null ? "" : device);
+                    issue, expire, device == null ? "" : device,
+                    parseJwtClaim(access, SER_CLAIM));
         }
         if (config.tokenPrefs == null || config.tokenPrefs.isEmpty()) {
             log.error("login_mode=token but access_token is empty in config.env");
@@ -88,7 +93,7 @@ final class PrefsTokens {
                     + ", refresh=" + (refresh != null && !refresh.isEmpty())
                     + ", device=" + (deviceToken.isEmpty() ? "-" : deviceToken));
             return new PrefsTokens(access, refresh == null ? "" : refresh, issue, expire,
-                    deviceToken);
+                    deviceToken, parseJwtClaim(access, SER_CLAIM));
         } catch (Throwable t) {
             log.error("read official app prefs failed: " + t);
             return null;
@@ -140,6 +145,10 @@ final class PrefsTokens {
     }
 
     private static String parseJwtDevice(String jwt) {
+        return parseJwtClaim(jwt, DEVICE_CLAIM);
+    }
+
+    private static String parseJwtClaim(String jwt, Pattern pattern) {
         try {
             String[] parts = jwt.split("\\.");
             if (parts.length < 2) {
@@ -147,7 +156,7 @@ final class PrefsTokens {
             }
             String json = new String(Base64.getUrlDecoder().decode(parts[1]),
                     StandardCharsets.UTF_8);
-            Matcher matcher = DEVICE_CLAIM.matcher(json);
+            Matcher matcher = pattern.matcher(json);
             return matcher.find() ? matcher.group(1) : "";
         } catch (Throwable t) {
             return "";

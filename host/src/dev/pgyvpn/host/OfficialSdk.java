@@ -142,6 +142,18 @@ final class OfficialSdk {
                 Boolean.TRUE, Boolean.TRUE, Boolean.TRUE);
     }
 
+    void changeTokenInfo(Object client, PrefsTokens tokens) throws ReflectiveOperationException {
+        Object internal = callStatic(internalClass, "asInternal", client);
+        Object primary = newTokenInfo(tokens.accessToken, tokens.refreshToken,
+                tokens.issueTime, tokens.expireTime - tokens.issueTime);
+        Object secondary = newTokenInfo("", "", 0, 0);
+        log.info("changeTokenInfo: create=" + longField(primary, "createTokenTime")
+                + ", timeout=" + longField(primary, "refreshTimeoutTime")
+                + ", tokenLen=" + stringField(primary, "token").length()
+                + ", refreshLen=" + stringField(primary, "refreshToken").length());
+        call(internal, "changeTokenInfo", primary, secondary);
+    }
+
     SessionInfo sessionInfo(Object session) throws ReflectiveOperationException {
         SessionInfo info = new SessionInfo();
         info.srvState = enumName(field(session, "srvState"));

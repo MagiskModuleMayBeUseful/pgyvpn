@@ -34,9 +34,11 @@ public final class Main {
 
     private static final AtomicBoolean shuttingDown = new AtomicBoolean();
     private static final AtomicBoolean refreshQueued = new AtomicBoolean();
+    private static final AtomicBoolean tokenRefreshQueued = new AtomicBoolean();
     private static final AtomicLong lastRelogin = new AtomicLong();
+    private static final AtomicLong lastTokenRefresh = new AtomicLong();
     private static boolean tokenFromAccount;
-    private static PrefsTokens tokenCache;
+    private static volatile PrefsTokens tokenCache;
     private static File dataDir;
     private static File statusFile;
     private static File modulePropFile;
@@ -137,6 +139,7 @@ public final class Main {
                 log.error("token login requested but official app tokens are unavailable");
                 return 4;
             }
+            tokenCache = refreshIfNeeded(tokenCache);
         } else {
             tokenCache = AccountLogin.login(config, log);
             tokenFromAccount = tokenCache != null;
@@ -144,6 +147,7 @@ public final class Main {
                 tokenCache = PrefsTokens.read(config, log);
                 if (tokenCache != null) {
                     log.info("account login failed, falling back to configured tokens");
+                    tokenCache = refreshIfNeeded(tokenCache);
                 }
             }
             if (tokenCache == null) {
@@ -187,6 +191,9 @@ public final class Main {
         if (!login()) {
             return 4;
         }
+        if (tokenFromAccount) {
+            config.persistTokens(tokenCache, log);
+        }
         sessionInfo = sdk.sessionInfo(listener.session());
         log.info("session: " + sessionInfo.describe());
         String invalid = validateSession(sessionInfo);
@@ -226,6 +233,7 @@ public final class Main {
             if (shuttingDown.get()) {
                 break;
             }
+            maybeRefreshToken();
             boolean valid;
             try {
                 valid = Boolean.TRUE.equals(sdk.call(client, "IsValid"));
@@ -292,8 +300,8 @@ public final class Main {
                             Object[] callArgs) {
                         String name = method.getName();
                         if ("onTokenStaleDated".equals(name)) {
-                            log.warn("sdk internal callback onTokenStaleDated"
-                                    + " (tokens may be stale; restart re-reads official prefs)");
+                            log.warn("sdk reports stale token; refreshing in background");
+                            requestTokenRefresh(true);
                         } else {
                             log.info("sdk internal callback " + name
                                     + (callArgs == null ? "" : " " + callArgs.length + " args"));
@@ -369,6 +377,79 @@ public final class Main {
         }
         log.error("fallback token login failed: " + listener.loginError());
         return false;
+    }
+
+    private static PrefsTokens refreshIfNeeded(PrefsTokens tokens) {
+        if (!TokenRefresh.needsRefresh(tokens)) {
+            return tokens;
+        }
+        log.info("access token expired or near expiry; refreshing");
+        PrefsTokens refreshed = TokenRefresh.refresh(tokens, log);
+        if (refreshed == null) {
+            log.warn("token refresh failed; using the stored token");
+            return tokens;
+        }
+        config.persistTokens(refreshed, log);
+        return refreshed;
+    }
+
+    private static void maybeRefreshToken() {
+        if (tokenRefreshQueued.get()) {
+            return;
+        }
+        if (TokenRefresh.needsRefresh(tokenCache)) {
+            requestTokenRefresh(false);
+        }
+    }
+
+    private static void requestTokenRefresh(final boolean force) {
+        if (shuttingDown.get() || client == null || connectedAt == 0) {
+            return;
+        }
+        PrefsTokens current = tokenCache;
+        if (!force && !TokenRefresh.needsRefresh(current)) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long previous = lastTokenRefresh.get();
+        if (now - previous < 60_000 || !lastTokenRefresh.compareAndSet(previous, now)) {
+            return;
+        }
+        if (!tokenRefreshQueued.compareAndSet(false, true)) {
+            return;
+        }
+        Thread thread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    PrefsTokens active = tokenCache;
+                    if (active == null) {
+                        active = PrefsTokens.read(config, log);
+                    }
+                    if (active == null) {
+                        return;
+                    }
+                    PrefsTokens refreshed = TokenRefresh.refresh(active, log);
+                    if (refreshed == null) {
+                        log.warn("token refresh failed; keeping the current token");
+                        return;
+                    }
+                    tokenCache = refreshed;
+                    config.persistTokens(refreshed, log);
+                    Object activeClient = client;
+                    if (activeClient != null && !shuttingDown.get()) {
+                        sdk.changeTokenInfo(activeClient, refreshed);
+                        log.info("sdk token info updated after refresh");
+                    }
+                } catch (Throwable t) {
+                    log.error("token refresh task failed: " + t);
+                } finally {
+                    tokenRefreshQueued.set(false);
+                }
+            }
+        }, "pgy-token-refresh");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     private static boolean tokenLogin() {
