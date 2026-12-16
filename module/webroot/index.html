@@ -143,21 +143,12 @@ footer { color:#5c6875; font-size:11px; text-align:center; margin-top:18px; }
 </div>
 
 <div class="tabs">
-  <button class="active" data-tab="logs">日志</button>
-  <button data-tab="members">设备</button>
+  <button class="active" data-tab="members">设备</button>
   <button data-tab="config">配置</button>
+  <button data-tab="logs">日志</button>
 </div>
 
-<div class="panel active" id="panel-logs">
-  <div class="card">
-    <div class="row" style="margin-bottom:8px">
-      <button id="btn-log-refresh">刷新日志</button>
-    </div>
-    <pre class="log" id="log">-</pre>
-  </div>
-</div>
-
-<div class="panel" id="panel-members">
+<div class="panel active" id="panel-members">
   <div class="card">
     <div class="members-bar">
       <div class="sub" id="members-summary">未连接</div>
@@ -182,6 +173,15 @@ footer { color:#5c6875; font-size:11px; text-align:center; margin-top:18px; }
   </div>
 </div>
 
+<div class="panel" id="panel-logs">
+  <div class="card">
+    <div class="row" style="margin-bottom:8px">
+      <button id="btn-log-refresh">刷新日志</button>
+    </div>
+    <pre class="log" id="log">-</pre>
+  </div>
+</div>
+
 <footer>维护：MagiskModuleMayBeUseful · SDK 版权归 Oray，勿分发模块 zip</footer>
 
 <script>
@@ -203,7 +203,7 @@ footer { color:#5c6875; font-size:11px; text-align:center; margin-top:18px; }
   var baseline = {};
   var busy = false;
   var membersBusy = false;
-  var tab = "logs";
+  var tab = "members";
   var execSeq = 0;
 
   function hasBridge() {
